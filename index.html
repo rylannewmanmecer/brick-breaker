@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html>
+<head>
+<title>Retro Brick Breaker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body { margin:0; background:#111; color:#fff; font-family:'Courier New', monospace; text-align:center; }
+h1 { color:#ffcc00; text-shadow:2px 2px #000; }
+canvas { background:#222; display:block; margin:auto; border:4px solid #555; }
+#overlay {
+ position:absolute; top:0; left:0; width:100%; height:100%;
+ background:rgba(0,0,0,0.85); color:#fff;
+ display:flex; flex-direction:column; justify-content:center; align-items:center;
+ font-size:20px; display:none;
+}
+button { padding:10px 15px; margin-top:10px; font-family:'Courier New'; }
+</style>
+</head>
+<body>
+<h1>🕹 Retro Brick Breaker</h1>
+<button onclick="toggleAI()">Toggle AI</button>
+<canvas id="gameCanvas" width="480" height="320"></canvas>
+
+<div id="overlay">
+ <div id="levelText"></div>
+ <button id="actionBtn" onclick="overlayAction()">Continue</button>
+</div>
+
+<script>
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const overlay = document.getElementById("overlay");
+const levelText = document.getElementById("levelText");
+const actionBtn = document.getElementById("actionBtn");
+
+let level = 1;
+let nextLevelReady = false;
+let maxLevels = 3;
+let paused = true;
+let lives = 3;
+let gameOver = false;
+
+let balls, paddleWidth, paddleX;
+let ballRadius = 8;
+let paddleHeight = 10;
+let rightPressed=false,leftPressed=false;
+let aiMode=false;
+let bricks=[];
+let score=0;
+
+// Power-ups
+let powerUps = [];
+const POWER_TYPES = { SPEED: "speed", BIGPADDLE: "bigpaddle", NUKE: "nuke" };
+const powerSize = 15;
+const powerSpeed = 2;
+
+// initial start screen
+overlay.style.display = "flex";
+levelText.innerText = "PRESS ENTER TO START";
+actionBtn.style.display = "none";
+
+function getSpeed(){ return 3 + (level * 0.8); }
+
+function initLevel(){
+ let speed = getSpeed();
+ balls = [{x:240,y:290,dx:speed,dy:-speed}];
+ paddleWidth = 75;
+ paddleX = (canvas.width-paddleWidth)/2;
+ powerUps = [];
+
+ bricks=[];
+ let rows = 3 + level;
+ let cols = 5 + level;
+
+ for(let c=0;c<cols;c++){
+  bricks[c]=[];
+  for(let r=0;r<rows;r++){
+    let status = (level===2 && (r+c)%2===0) ? 0 : 1;
+    if(level===3 && r===0) status = 2;
+    bricks[c][r]={x:0,y:0,status:status,strength: status===2?2:1};
+  }
+ }
+}
+
+// Spawn chance for power-ups
+function maybeSpawnPowerUp(x, y){
+  if(Math.random()<0.15){ // 15% chance
+    let typeChance = Math.random();
+    let type = typeChance < 0.4 ? POWER_TYPES.SPEED : 
+               typeChance < 0.8 ? POWER_TYPES.BIGPADDLE : 
+               POWER_TYPES.NUKE;
+    powerUps.push({x:x+25,y:y+7,type:type});
+  }
+}
+
+initLevel();
+
+// Controls
+document.addEventListener("keydown", e=>{
+ if(e.key==="ArrowRight"||e.key.toLowerCase()==="d") rightPressed=true;
+ if(e.key==="ArrowLeft"||e.key.toLowerCase()==="a") leftPressed=true;
+
+ // ENTER to start / continue / next level
+ if(e.key==="Enter"){
+   if(gameOver){ location.reload(); }
+   else if(paused){
+     overlay.style.display="none";
+     paused=false;
+     if(nextLevelReady){
+       level++;
+       nextLevelReady=false;
+       initLevel();
+     }
+   }
+ }
+
+ // ESC to pause/resume
+ if(e.key==="Escape" && !gameOver){
+   paused = !paused;
+   overlay.style.display = paused ? "flex" : "none";
+   if(paused){
+     levelText.innerText = "PAUSED - Press ESC to Resume";
+     actionBtn.style.display = "none";
+   }
+ }
+});
+
+document.addEventListener("keyup", e=>{
+ if(e.key==="ArrowRight"||e.key.toLowerCase()==="d") rightPressed=false;
+ if(e.key==="ArrowLeft"||e.key.toLowerCase()==="a") leftPressed=false;
+});
+
+canvas.addEventListener("touchmove", e=>{
+ let touchX=e.touches[0].clientX;
+ paddleX=touchX-canvas.offsetLeft-paddleWidth/2;
+});
+
+function toggleAI(){ aiMode=!aiMode; }
+
+function drawBall(b){
+ ctx.beginPath();
+ ctx.arc(b.x,b.y,ballRadius,0,Math.PI*2);
+ ctx.fillStyle="#fff";
+ ctx.fill(); ctx.closePath();
+}
+
+function drawPaddle(){
+ ctx.fillStyle="#ffcc00";
+ ctx.fillRect(paddleX,canvas.height-paddleHeight,paddleWidth,paddleHeight);
+}
+
+function drawBricks(){
+ for(let c=0;c<bricks.length;c++){
+  for(let r=0;r<bricks[c].length;r++){
+   let b=bricks[c][r];
+   if(b.status>0){
+    let x=(c*60)+20;
+    let y=(r*25)+30;
+    b.x=x; b.y=y;
+    ctx.fillStyle = b.strength===2 ? "#aa0000" : "#cc3300";
+    ctx.fillRect(x,y,50,15);
+    ctx.strokeStyle="#660000";
+    ctx.strokeRect(x,y,50,15);
+   }
+  }
+ }
+}
+
+function collision(b){
+ for(let c=0;c<bricks.length;c++){
+  for(let r=0;r<bricks[c].length;r++){
+   let br=bricks[c][r];
+   if(br.status>0 && b.x>br.x && b.x<br.x+50 && b.y>br.y && b.y<br.y+15){
+    b.dy=-b.dy;
+    br.strength--;
+    if(br.strength<=0){
+      br.status=0;
+      maybeSpawnPowerUp(br.x,br.y);
+    }
+    score++;
+   }
+  }
+ }
+}
+
+// Power-up functions
+function drawPowerUps(){
+ powerUps.forEach(p=>{
+   ctx.fillStyle = p.type===POWER_TYPES.SPEED ? "#0f0" :
+                   p.type===POWER_TYPES.BIGPADDLE ? "#00f" :
+                   "#f00";
+   ctx.fillRect(p.x-powerSize/2, p.y-powerSize/2, powerSize, powerSize);
+ });
+}
+
+function updatePowerUps(){
+ for(let i=powerUps.length-1;i>=0;i--){
+   let p = powerUps[i];
+   p.y += powerSpeed;
+
+   // Collect
+   if(p.y+powerSize/2 >= canvas.height-paddleHeight &&
+      p.x > paddleX && p.x < paddleX+paddleWidth){
+      activatePowerUp(p.type);
+      powerUps.splice(i,1);
+      continue;
+   }
+
+   // Remove if offscreen
+   if(p.y>canvas.height+powerSize) powerUps.splice(i,1);
+ }
+}
+
+function activatePowerUp(type){
+ if(type===POWER_TYPES.SPEED){
+   balls.forEach(b=>{ b.dx*=1.5; b.dy*=1.5; });
+ }
+ else if(type===POWER_TYPES.BIGPADDLE){
+   paddleWidth *= 1.5;
+   setTimeout(()=>{ paddleWidth /= 1.5; },10000);
+ }
+ else if(type===POWER_TYPES.NUKE){
+   bricks.flat().forEach(br=> br.status=0);
+   score += bricks.flat().filter(br=>br.status>0).length;
+   checkLevelComplete();
+ }
+}
+
+function checkLevelComplete(){
+ let remaining = bricks.flat().filter(b=>b.status>0).length;
+ if(remaining===0){
+  paused=true;
+  nextLevelReady=true;
+  overlay.style.display="flex";
+  levelText.innerText="Level " + level + " Complete! Press ENTER";
+  actionBtn.style.display="none";
+ }
+}
+
+function loseLife(){
+ lives--;
+ if(lives <= 0){
+  gameOver = true;
+  paused = true;
+  overlay.style.display = "flex";
+  levelText.innerText = "GAME OVER - Press ENTER to Restart";
+  actionBtn.style.display = "none";
+ } else {
+  let speed = getSpeed();
+  balls = [{x:240,y:290,dx:speed,dy:-speed}];
+  paddleX = (canvas.width-paddleWidth)/2;
+ }
+}
+
+function overlayAction(){ }
+
+function drawHUD(){
+ ctx.fillStyle="#fff";
+ ctx.fillText(`Score: ${score} | Level: ${level} | Lives: ${lives}`,8,20);
+}
+
+function update(){
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+
+ if(!paused){
+  drawBricks();
+  drawPaddle();
+  drawHUD();
+
+  balls.forEach(b=>{
+    drawBall(b);
+    collision(b);
+    checkLevelComplete();
+
+    if(b.x+b.dx>canvas.width-ballRadius || b.x+b.dx<ballRadius) b.dx*=-1;
+    if(b.y+b.dy<ballRadius) b.dy*=-1;
+    else if(b.y+b.dy>canvas.height-ballRadius){
+      if(b.x > paddleX-10 && b.x < paddleX + paddleWidth+10){
+        b.dy = -Math.abs(b.dy);
+      } else { loseLife(); }
+    }
+
+    b.x += b.dx*0.995;
+    b.y += b.dy*0.995;
+  });
+
+  updatePowerUps();
+  drawPowerUps();
+
+  if(aiMode){ paddleX = balls[0].x - paddleWidth/2; }
+  else{
+    let currentSpeed = Math.abs(balls[0].dx);
+    let paddleSpeed = 4 + currentSpeed*0.8;
+    if(rightPressed) paddleX += paddleSpeed;
+    if(leftPressed) paddleX -= paddleSpeed;
+  }
+ }
+
+ requestAnimationFrame(update);
+}
+
+update();
+</script>
+
+
+</body>
+</html>
